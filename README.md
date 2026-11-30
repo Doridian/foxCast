@@ -37,6 +37,10 @@ and `go build -tags fdk_aac ./cmd/foxCast`.
 Mirroring and audio also need the GStreamer base/good/bad/ugly/libav plugins at runtime and, on
 Wayland, xdg-desktop-portal.
 
+With Nix, `nix build` (or `nix run . -- gui`) builds both commands with `fdk_aac` and wraps them
+with the GStreamer plugins and Qt. After changing Go dependencies, update `vendor-hash.txt` with
+`../maid/tools/auto-nix-hash vendor-hash.txt goModules` (Renovate does this for its own bumps).
+
 ## Usage
 
 ### Tray app

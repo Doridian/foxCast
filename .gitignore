@@ -10,3 +10,6 @@
 
 # Video files
 *.mov
+
+# Nix
+/result
