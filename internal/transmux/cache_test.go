@@ -66,11 +66,8 @@ func TestSegmentCacheRetriesErrors(t *testing.T) {
 	if _, err := c.get(context.Background(), 0); err == nil {
 		t.Fatal("expected the first load to fail")
 	}
-	// The failed entry is dropped once its load finishes.
-	for i := 0; i < 100; i++ {
-		if _, err := c.get(context.Background(), 0); err == nil {
-			return
-		}
+	// The failed entry is dropped before its waiters see the error.
+	if _, err := c.get(context.Background(), 0); err != nil {
+		t.Errorf("failed load was cached: %v", err)
 	}
-	t.Error("failed load was cached")
 }

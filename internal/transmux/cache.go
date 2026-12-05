@@ -54,7 +54,8 @@ func (c *segmentCache) entry(i int) *cacheEntry {
 	c.evict()
 	go func() {
 		e.data, e.err = c.load(i)
-		close(e.ready)
+		// Drop a failed entry before waking its waiters, so a retry after
+		// seeing the error always starts a fresh load.
 		if e.err != nil {
 			c.mu.Lock()
 			if c.entries[i] == e {
@@ -62,6 +63,7 @@ func (c *segmentCache) entry(i int) *cacheEntry {
 			}
 			c.mu.Unlock()
 		}
+		close(e.ready)
 	}()
 	return e
 }
