@@ -10,9 +10,9 @@
 ## Project layout
 
 ```
-cmd/foxCast/                 CLI: discover, pair, play (URL/file, or app link), probe, serve, mirror,
+cmd/foxCast/                 CLI: discover, pair, play (URL/file, or app link; -cast for Chromecasts), probe, serve, mirror,
                              rtmp, group, gui, nowplaying, handoff
-cmd/foxCast-test-receiver/   hardware-free AirPlay receiver for manual testing
+cmd/foxCast-test-receiver/   hardware-free AirPlay receiver (and Cast device, -cast-listen) for manual testing
 internal/
   sender/                    AirPlay sender core: discovery, HAP/legacy pairing,
                              encrypted RTSP, FairPlay SAP, event channel,
@@ -27,6 +27,10 @@ internal/
   gst/                       thin CGo binding to GStreamer: parse-launch pipelines, bus,
                              properties, adding/removing bins while playing
   opack/                     Apple's OPACK serialization (Companion messages)
+  cast/                      Google Cast sender: mDNS discovery, CastMessage framing over TLS,
+                             receiver/media controllers (Default Media Receiver playback),
+                             in-process test receiver
+  mdns/                      DNS-SD browsing on LAN interfaces (AirPlay, Companion, Cast)
   applink/                   web URL → Apple TV app deep link (YouTube, …)
   ytsearch/                  now-playing title/channel/duration → YouTube video ID (search page), for `handoff`
   rtmp/                      minimal RTMP ingest server (publish only) producing FLV, for `rtmp`
@@ -54,13 +58,13 @@ go build -tags nogui ./cmd/foxCast      # without `foxCast gui` (GStreamer dev f
 go test ./...                           # all tests (includes end-to-end tests against the in-process receiver)
 FOXCAST_TRACE=1 go run ./cmd/foxCast …  # CLI with verbose protocol logging (same as -debug)
 go run ./cmd/foxCast -- <args>          # run the CLI
-go run ./cmd/foxCast-test-receiver -profile modern -auth none -listen 127.0.0.1:7000
+go run ./cmd/foxCast-test-receiver -profile modern -auth none -listen 127.0.0.1:7000 -cast-listen 127.0.0.1:8009
 ```
 
 ## Testing conventions
 
 - Unit tests live alongside the code they test (`foo_test.go` in the same package).
-- Protocol flows are tested end to end against `sender.ReceiverServer` (the in-process test receiver) using `newReceiverServerTestPair`. Extend the receiver when adding sender features (see `receiver_playback.go`).
+- Protocol flows are tested end to end against `sender.ReceiverServer` (the in-process test receiver) using `newReceiverServerTestPair`. Extend the receiver when adding sender features (see `receiver_playback.go`). Google Cast flows likewise use `cast.Receiver` (`newReceiverTestPair` in `internal/cast`).
 - All crypto and codec code must have known-vector unit tests before any network code uses it.
 - There is no hardware in CI. Real-device behaviour must come from a documented source (pyatv, doubletake, airplay2-sender-cpp, captures) and be noted in `docs/`.
 

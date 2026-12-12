@@ -1,6 +1,7 @@
 # foxCast
 
 foxCast is a project that aims to implement the current version of Apple's AirPlay protocol on the sender end.
+It can also play media on Google Cast devices (Chromecasts).
 
 In the end, it should be easy to stream any type of content to an Apple TV or other AirPlay receiver.
 
@@ -20,6 +21,8 @@ In the end, it should be easy to stream any type of content to an Apple TV or ot
 | Receiver groups (`group`: several speakers in step, stereo pairs, quad/5.1/7.1 routing) | ✅ against the test receiver; not yet hardware-tested |
 | Showing what OBS (or another local client) streams over RTMP (`rtmp`) | ✅ in unit tests with ffmpeg's RTMP client; not yet tested with OBS or on hardware |
 | Audio streaming to AirPlay 1-only (RAOP ANNOUNCE) speakers | ⏳ |
+| Google Cast (Chromecast) discovery and URL/file/MKV playback (`play -cast`, Default Media Receiver) | ✅ against the test receiver; not yet hardware-tested |
+| Google Cast screen mirroring (Cast Streaming) | ⏳ |
 
 ## Installation
 
@@ -72,6 +75,7 @@ foxCast play  -target 10.0.0.5 ./movie.mp4        # served from this machine
 foxCast play  -target 10.0.0.5 /mnt/nas/movie.mkv # MKV: remuxed to HLS on the fly
 foxCast play  -target 10.0.0.5 https://nas.example/movie.mkv  # needs HTTP Range support
 foxCast play  -target 10.0.0.5 https://youtu.be/dQw4w9WgXcQ  # opens in the YouTube app
+foxCast play  -cast -target 10.0.0.30 ./movie.mkv # on a Chromecast (omit -target to pick one)
 foxCast probe /mnt/nas/movie.mkv                  # show which tracks will play
 foxCast serve /mnt/nas/movie.mkv                  # serve it as HLS at 127.0.0.1:8080, no receiver
 foxCast mirror -target 10.0.0.5                   # screen sharing (needs GStreamer)
@@ -106,6 +110,12 @@ pairs separately: the first time, the Apple TV shows a PIN (with "Require Passwo
 its AirPlay password instead). `-app never` plays through AirPlay; `-app always` hands any URL to
 the Apple TV to route. Twitch deep links do not work on tvOS. See [docs/10](docs/10-companion.md).
 
+`play -cast` plays on a Google Cast device (Chromecast, Google TV, Nest speaker or speaker
+group) through its Default Media Receiver instead; `discover` lists them too. Files are served
+and MKVs transmuxed as for AirPlay, but what plays depends on the device's decoders (HEVC and
+HDR only on newer models). Remote HLS/DASH URLs must send CORS headers. App links (YouTube) are
+not supported there yet. See [docs/13](docs/13-google-cast.md).
+
 The receiver fetches local and transmuxed media from foxCast's HTTP server, so a host firewall
 must let it in: pin the port with `-http-port 7020` (and `-port-range` for timing) and open them.
 
@@ -128,7 +138,8 @@ minutes off for a HomePod that follows another device's clock (a home theater's 
 
 For hardware-free testing, run `go run ./cmd/foxCast-test-receiver -profile modern -auth none -listen 127.0.0.1:7000`
 and point foxCast at `-target 127.0.0.1` (`-audio-only` makes it a speaker; `-companion-listen 127.0.0.1:7100`
-adds a Companion service for app links, reached with `-companion-port 7100`).
+adds a Companion service for app links, reached with `-companion-port 7100`; `-cast-listen 127.0.0.1:8009`
+adds a Google Cast device, reached with `play -cast -target 127.0.0.1`).
 
 > **Note:** for headless machines, `go build -tags nogui ./cmd/foxCast` builds foxCast without
 > the tray app (`foxCast gui`), so only the GStreamer development files are needed.
@@ -148,6 +159,8 @@ Protocol research and implementation notes are in [`docs/`](docs/):
 - [09 - Matroska → HLS Transmuxing](docs/09-matroska-transmuxing.md)
 - [10 - Companion Protocol: Opening Links in Apple TV Apps](docs/10-companion.md)
 - [11 - RTMP Ingest: Streaming to a Receiver from OBS](docs/11-rtmp-ingest.md)
+- [12 - Now Playing](docs/12-nowplaying.md)
+- [13 - Google Cast: Playing Media on Chromecasts](docs/13-google-cast.md)
 
 ## Sources
 
@@ -164,6 +177,8 @@ Protocol research and implementation notes are in [`docs/`](docs/):
 - https://github.com/akustikrausch/airplay2-sender-cpp — AirPlay 2 realtime audio sender (C++); documents the exact AP2 handshake order (encrypted control channel, SETUP → event channel → RECORD, event-channel keep-alive)
 
 - https://github.com/postlund/pyatv — Apple TV client library (Python); best source for sender-side AirPlay 2 SETUP plist format, HAP session channel setup, MRP tunneling, and the Companion protocol (OPACK, `_launchApp`) behind app deep links
+- https://github.com/home-assistant-libs/pychromecast — Google Cast sender library (Python); Cast v2 channel, heartbeat, receiver and media controllers
+- https://github.com/thibauts/node-castv2 — Cast v2 protocol description and client (JavaScript)
 - https://github.com/philippe44/RAOP-Player — AirPlay audio sender/RAOP client (C); shows RTSP ANNOUNCE SDP construction, sender-side auth
 
 ### Pairing Libraries

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"git.foxden.network/FoxDen/foxCast/internal/mdns"
 	"github.com/grandcat/zeroconf"
 )
 
@@ -52,7 +53,7 @@ func FindCompanionService(ctx context.Context, ip string) (*CompanionService, er
 	browseCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var match *CompanionService
-	err := browseMDNS(browseCtx, companionServiceType, func(entry *zeroconf.ServiceEntry) {
+	err := mdns.Browse(browseCtx, companionServiceType, func(entry *zeroconf.ServiceEntry) {
 		if match != nil {
 			return
 		}
@@ -72,7 +73,7 @@ func FindCompanionService(ctx context.Context, ip string) (*CompanionService, er
 }
 
 func parseCompanionEntry(entry *zeroconf.ServiceEntry) *CompanionService {
-	service := &CompanionService{Name: unescapeDNSName(entry.Instance), Port: entry.Port}
+	service := &CompanionService{Name: mdns.UnescapeName(entry.Instance), Port: entry.Port}
 	for _, ip := range entry.AddrIPv4 {
 		service.IPs = append(service.IPs, ip.String())
 	}
@@ -81,7 +82,7 @@ func parseCompanionEntry(entry *zeroconf.ServiceEntry) *CompanionService {
 	}
 	// Apple TVs send mixed-case keys (rpFl, rpMd); pyatv lowercases them.
 	txt := make(map[string]string)
-	for k, v := range parseTXT(entry.Text) {
+	for k, v := range mdns.ParseTXT(entry.Text) {
 		txt[strings.ToLower(k)] = v
 	}
 	service.Model = txt["rpmd"]

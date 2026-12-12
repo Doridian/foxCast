@@ -1,7 +1,7 @@
 // Package fileserver serves a single local file (or any handler, such as a
-// transmuxed HLS presentation) over HTTP so an AirPlay receiver can fetch it
-// directly. The server listens on a given port (or a random one) and
-// exposes the local outbound IP for building the playback URL.
+// transmuxed HLS presentation) over HTTP so an AirPlay or Cast receiver can
+// fetch it directly. The server listens on a given port (or a random one)
+// and exposes the local outbound IP for building the playback URL.
 package fileserver
 
 import (
@@ -39,6 +39,25 @@ func FileHandler(path string) (http.Handler, string, error) {
 	return mux, urlPath, nil
 }
 
+// CORS lets web pages fetch handler's responses from script: a Google Cast
+// Web Receiver (served from gstatic.com) loads HLS and DASH by XHR, and fails
+// without these headers. Preflight requests are answered here.
+func CORS(handler http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+		if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+			h.Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+			h.Set("Access-Control-Allow-Headers", "Range, Content-Type")
+			h.Set("Access-Control-Max-Age", "86400")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	})
+}
+
 // Start serves handler on the given TCP port (0 = random) until ctx is
 // cancelled or Shutdown is called.
 func Start(ctx context.Context, handler http.Handler, port int) (*Server, error) {
@@ -66,7 +85,7 @@ func (s *Server) Port() int {
 	return s.listener.Addr().(*net.TCPAddr).Port
 }
 
-// URL returns the HTTP URL of urlPath that the AirPlay receiver should use.
+// URL returns the HTTP URL of urlPath that the receiver should use.
 // receiverAddr is the receiver's address (used to determine the correct local IP).
 func (s *Server) URL(receiverAddr, urlPath string) (string, error) {
 	localIP, err := outboundIP(receiverAddr)

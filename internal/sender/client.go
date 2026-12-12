@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"git.foxden.network/FoxDen/foxCast/internal/mdns"
 	"golang.org/x/crypto/chacha20poly1305"
 	"howett.net/plist"
 )
@@ -682,7 +683,7 @@ func parseTXTWire(data []byte) map[string]string {
 		records = append(records, string(data[offset:offset+length]))
 		offset += length
 	}
-	return parseTXT(records)
+	return mdns.ParseTXT(records)
 }
 
 // PairTransientWithCode performs transient pair-setup and pair-verify using

@@ -140,6 +140,7 @@ func cmdPlay(ctx context.Context, args []string) error {
 	app := flags.String("app", string(appAuto), "open links in the Apple TV's own apps: auto (sites with a known app, e.g. YouTube), always (any URL), or never (play through AirPlay)")
 	start := flags.Float64("start", 0, "start position in seconds")
 	httpPort := flags.Int("http-port", 0, "local TCP port the receiver fetches local/transmuxed media from (0 = random; fix it to open it in a firewall)")
+	castFlag := flags.Bool("cast", false, "play on a Google Cast device (Chromecast, Google TV, Nest speaker) instead of an AirPlay receiver; -port defaults to 8009")
 	flags.Usage = func() {
 		fmt.Fprintf(flags.Output(), "Usage: foxCast play [flags] <url|file>\n")
 		flags.PrintDefaults()
@@ -158,7 +159,9 @@ func cmdPlay(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if link, ok := appLink(flags.Arg(0), mode); ok {
+	if link, ok := appLink(flags.Arg(0), mode); ok && *castFlag {
+		return fmt.Errorf("opening links in %s is only supported on Apple TVs; -app never casts the URL as media", link.App)
+	} else if ok {
 		if err := openInApp(ctx, &opts, link, nil); err != nil {
 			return err
 		}
@@ -176,7 +179,7 @@ func cmdPlay(ctx context.Context, args []string) error {
 		printSession(m.session)
 	}
 
-	return playMedia(ctx, &opts, flags.Arg(0), m, playOptions{
+	po := playOptions{
 		start:    *start,
 		httpPort: *httpPort,
 		onStarted: func() {
@@ -185,7 +188,13 @@ func cmdPlay(ctx context.Context, args []string) error {
 		onStopping: func() {
 			fmt.Println("\nStopping...")
 		},
-	})
+	}
+	if *castFlag {
+		portSet := false
+		flags.Visit(func(f *flag.Flag) { portSet = portSet || f.Name == "port" })
+		return castPlay(ctx, &opts, portSet, flags.Arg(0), m, po)
+	}
+	return playMedia(ctx, &opts, flags.Arg(0), m, po)
 }
 
 // playOptions tune playMedia.

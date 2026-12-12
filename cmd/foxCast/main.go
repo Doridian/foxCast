@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"git.foxden.network/FoxDen/foxCast/internal/cast"
 )
 
 func main() {
@@ -58,12 +60,12 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintf(os.Stderr, `foxCast — AirPlay sender
+	fmt.Fprintf(os.Stderr, `foxCast — AirPlay and Google Cast sender
 
 Usage:
-  foxCast discover                     Scan for AirPlay receivers
+  foxCast discover                     Scan for AirPlay receivers and Google Cast devices
   foxCast pair   [flags]               Pair with a receiver (saves credentials)
-  foxCast play   [flags] <url|file>    Play a URL or local file on a receiver
+  foxCast play   [flags] <url|file>    Play a URL or local file on a receiver (-cast: on a Chromecast)
   foxCast handoff [flags]              Continue the receiver's YouTube video in a local browser, pausing it
   foxCast nowplaying [flags]           Show what a receiver is playing
   foxCast mirror [flags]               Mirror the screen to a receiver, or audio to a speaker
@@ -78,17 +80,32 @@ Run "foxCast <command> -h" for command flags.
 }
 
 func cmdDiscover(ctx context.Context) error {
+	var castDevices []cast.Device
+	castErr := make(chan error, 1)
+	go func() {
+		var err error
+		castDevices, err = discoverCast(ctx)
+		castErr <- err
+	}()
 	devices, err := discover(ctx)
 	if err != nil {
 		return fmt.Errorf("discover: %w", err)
 	}
+	if err := <-castErr; err != nil {
+		return fmt.Errorf("discover Google Cast: %w", err)
+	}
 	if len(devices) == 0 {
 		fmt.Println("No AirPlay receivers found.")
-		return nil
 	}
 	for _, d := range devices {
 		fmt.Printf("%-30s  %s:%d  model=%-18s  deviceid=%s\n", d.Name, d.IP, d.Port, d.Model, d.DeviceID)
 	}
+	if len(castDevices) == 0 {
+		fmt.Println("No Google Cast devices found.")
+		return nil
+	}
+	fmt.Println("\nGoogle Cast (play -cast):")
+	printCastDevices(castDevices)
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"git.foxden.network/FoxDen/foxCast/internal/cast"
 	airplay "git.foxden.network/FoxDen/foxCast/internal/sender"
 )
 
@@ -35,6 +36,7 @@ func run(args []string) int {
 	debug := flags.Bool("debug", false, "enable verbose receiver protocol logging")
 	companionListen := flags.String("companion-listen", "", "TCP address for an Apple TV Companion (remote control) listener, which records the apps and links it is asked to open (empty disables it)")
 	companionPIN := flags.String("companion-pin", "1111", "PIN the Companion listener expects for pairing")
+	castListen := flags.String("cast-listen", "", "TCP address for a Google Cast device (Default Media Receiver), which fetches what it is asked to play (empty disables it)")
 	statsInterval := flags.Duration("stats-interval", 0, "periodic statistics interval (0 disables periodic output)")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -113,6 +115,31 @@ func run(args []string) int {
 		companionDone <- nil
 	}
 
+	castDone := make(chan error, 1)
+	if *castListen != "" {
+		castReceiver, err := cast.NewReceiver(cast.ReceiverConfig{
+			ListenAddress: *castListen,
+			Logger:        logger,
+			Debug:         *debug,
+		})
+		if err != nil {
+			stopSignals()
+			_ = server.Close()
+			fmt.Fprintf(os.Stderr, "error: start Cast listener: %v\n", err)
+			return 1
+		}
+		fmt.Printf("Google Cast listener on %s\n", castReceiver.Addr())
+		go func() {
+			err := castReceiver.Serve(ctx)
+			for _, l := range castReceiver.Loads() {
+				fmt.Printf("cast load: %s (%s) fetch=%d failed=%q\n", l.ContentID, l.ContentType, l.FetchStatus, l.Failed)
+			}
+			castDone <- err
+		}()
+	} else {
+		castDone <- nil
+	}
+
 	statsDone := make(chan struct{})
 	if *statsInterval > 0 {
 		go reportReceiverStats(ctx, server, *statsInterval, statsDone)
@@ -124,6 +151,9 @@ func run(args []string) int {
 	stopSignals()
 	<-statsDone
 	if err := <-companionDone; err != nil && serveErr == nil {
+		serveErr = err
+	}
+	if err := <-castDone; err != nil && serveErr == nil {
 		serveErr = err
 	}
 	closeErr := server.Close()
