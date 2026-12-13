@@ -19,7 +19,10 @@ channel and its message types), pychromecast (`socket_client.py`,
 Web Receiver reference (`MediaInformation`, `LoadRequestData`) and "Supported
 Media for Google Cast". foxCast's implementation has been tested against its
 in-process receiver (`internal/cast/receiver.go`) only: no Cast hardware was
-available. Screen mirroring (Cast Streaming) is not implemented yet.
+available.
+
+`foxCast mirror -cast` (and `rtmp -cast`) mirror the screen and sound with
+**Cast Streaming**, described [below](#screen-and-audio-mirroring-cast-streaming).
 
 ## Discovery
 
@@ -139,12 +142,138 @@ and HDR; 1st–3rd generation Chromecast: H.264 and VP8 only). foxCast does not 
 the model: transmuxed MKVs with HEVC video play only where it is supported.
 Audio-only devices and groups play audio and ignore video tracks.
 
+## Screen and audio mirroring (Cast Streaming)
+
+```bash
+foxCast mirror -cast -target 10.0.0.30          # screen and sound
+foxCast mirror -cast -target 10.0.0.31 -audio-only   # a speaker (automatic for devices without a screen)
+foxCast rtmp   -cast -target 10.0.0.30          # what OBS publishes
+```
+
+Sources: Open Screen (`cast/streaming`: `sender_session.cc`,
+`offer_messages.cc`, `answer_messages.cc`, `impl/rtp_packetizer.cc`,
+`impl/frame_crypto.cc`, `impl/sender_report_builder.cc`,
+`impl/compound_rtcp_parser.cc`, `impl/sender_impl.cc`,
+`impl/receiver_impl.cc`; BSD), the library Chrome's mirroring service
+(`components/mirroring/service/openscreen_session_host.cc`) uses, and
+Chromium's `media/cast/encoding`. The RTCP parser is tested with Open
+Screen's own test packets. Like playback, mirroring has only been tested
+against foxCast's receiver, which reassembles, decrypts and acknowledges what
+it is sent. A stream it received from a live session decodes as H.264.
+
+### Session
+
+1. `LAUNCH` the Cast Streaming receiver: `0F5096E8` for screen and audio,
+   `85CDB22F` for audio only. `CONNECT` to its transport.
+2. Send an `OFFER` on `urn:x-cast:com.google.cast.webrtc`:
+
+   ```json
+   {"type": "OFFER", "seqNum": 3, "offer": {"castMode": "mirroring", "supportedStreams": [
+     {"index": 0, "type": "audio_source", "codecName": "opus", "rtpProfile": "cast",
+      "rtpPayloadType": 127, "ssrc": 1234, "targetDelay": 400,
+      "aesKey": "<32 hex digits>", "aesIvMask": "<32 hex digits>",
+      "timeBase": "1/48000", "channels": 2, "bitRate": 128000, "receiverRtcpEventLog": false},
+     {"index": 1, "type": "video_source", "codecName": "h264", "rtpProfile": "cast",
+      "rtpPayloadType": 96, "ssrc": 56789, "targetDelay": 400, "aesKey": "…", "aesIvMask": "…",
+      "timeBase": "1/90000", "channels": 1, "maxFrameRate": "30", "maxBitRate": 5000000,
+      "resolutions": [{"width": 1920, "height": 1080}]}]}}
+   ```
+
+   Receivers require `index`, `ssrc`, a known `rtpPayloadType`, `timeBase`
+   (`1/N`, 16000 ≤ N ≤ 90000), `codecName`, audio `bitRate`, and **both**
+   `aesKey` and `aesIvMask` (an unencrypted offer is rejected). Payload types:
+   Open Screen defines one per codec (Opus 96, AAC 97, VP8 100, H.264 101, …),
+   but its `use_android_rtp_hack`, on by default and left on by Chrome, sends
+   **127 for audio and 96 for video** whatever the codec. foxCast does the
+   same.
+3. The receiver answers `{"type": "ANSWER", "seqNum": 3, "result": "ok",
+   "answer": {"udpPort": …, "sendIndexes": [0, 1], "ssrcs": [ …receiver SSRCs ],
+   "constraints": {"video": {"maxDimensions": {"width": …, "height": …}}}}}`.
+   On failure it sends `"result": "error"` with `error.code` and
+   `error.description`. foxCast sizes the capture to `maxDimensions` (at most
+   1920×1080).
+4. All streams go over **one UDP socket** to the device's address at
+   `udpPort`. RTP carries the sender's OFFER SSRC. The receiver sends RTCP
+   back to the packets' source address from its ANSWER SSRC, and the sender
+   ignores RTCP from anywhere else.
+5. Stop as for playback: `STOP` the app's session on the receiver namespace.
+   During the session nothing more is sent on the webrtc namespace.
+
+### Frames
+
+Every encoded frame (an H.264 access unit, or one 10 ms Opus packet) gets
+the next **frame ID**, starting at 0. A key frame references itself; a delta
+frame references the previous ID. Audio frames are all key frames. The RTP
+timestamp is in the stream's clock (90 kHz, 48 kHz). foxCast takes it from
+the capture time, so audio and video share one timeline. H.264 is Annex B
+with SPS/PPS in band ("Cast receivers expect Annex-B bitstreams with in-band
+parameter sets", Chromium's `media_video_encoder_wrapper.cc`).
+
+**Encryption:** AES-128-CTR over the whole frame, before packetizing. The
+initial counter block is 16 zero bytes with the 32-bit big-endian frame ID
+in bytes 8–11, XORed with `aesIvMask`.
+
+**Packets** (at most 1452 bytes, which fits IPv6 over Ethernet; a 0-byte frame
+is one packet):
+
+| Bytes | Field |
+|-------|-------|
+| 0 | `0x80` (RTP v2) |
+| 1 | marker (last packet of the frame) \| payload type |
+| 2–3 | sequence number (random start, +1 per packet; a retransmission repeats the packet unchanged) |
+| 4–7 | RTP timestamp |
+| 8–11 | sender SSRC |
+| 12 | `0x80` key frame \| `0x40` reference ID present \| extension count (6 bits) |
+| 13 | frame ID, low 8 bits |
+| 14–15 | packet ID |
+| 16–17 | max packet ID (packets − 1) |
+| 18 | referenced frame ID, low 8 bits |
+| … | extensions: 16-bit `type<<10 \| size`, then data. Type 1 (adaptive latency) is a uint16 playout delay in ms |
+| … | encrypted payload |
+
+### RTCP
+
+The sender sends a **Sender Report** (PT 200: SSRC, NTP time, the RTP
+timestamp of that instant, packet and payload-octet counts) every 500 ms per
+stream. It also sends one **before the first RTP packet**: Open Screen's
+receiver drops packet 0 of every frame until it has had a Sender Report.
+
+The receiver sends **Cast feedback** (PT 206, FMT 15): receiver SSRC, sender
+SSRC, `CAST`, the 8-bit checkpoint frame ID (every frame up to it is complete),
+a count of loss fields, and the playout delay in ms. Each loss field is a
+frame ID, a packet ID (`0xffff`: the whole frame), and a bitmap of the 8
+packets after it. An optional `CST2` block follows with a counter, a length
+and a bit vector of frames received after the gap (bit 0 is checkpoint + 2).
+8-bit IDs are widened against the newest frame sent. A receiver's checkpoint
+starts at frame −1 (`0xff`). A **PLI** (PT 206, FMT 1) asks for a key frame.
+
+foxCast's sender, after Open Screen's `sender_impl.cc`:
+
+- forgets frames at or before the checkpoint, and those ACKed in `CST2`;
+- resends NACKed packets at once, throttling repeats of the same packet to
+  one per 20 ms;
+- resends the newest frame's last packet when it stays unacknowledged
+  ("kickstart"), which draws feedback;
+- keeps at most 120 frames unacknowledged. Beyond that it drops frames, and
+  for video it then waits for a key frame;
+- on PLI, drops delta frames until the encoder's next key frame. The encoder
+  makes one every 2 s; foxCast cannot ask it for one sooner;
+- ends the session after 15 s without RTCP.
+
+The capture, the source picker, the audio output device ("<device>
+(foxCast)"), `-remember-source` and RTMP ingest are those of AirPlay
+mirroring. Video is always H.264 (`-video-codec hevc` is refused). Audio is
+48 kHz stereo Opus at 128 kbit/s from a separate GStreamer pipeline
+(`sender.StartOpusCapture`). Playout delay is `-target-latency-ms`, else
+400 ms.
+
 ## Not implemented
 
 - Device authentication (`deviceauth`).
 - Opening YouTube and other links in their Cast apps. Each app has its own
   protocol (YouTube's is the "lounge" API), so `play -cast` with such a link
   asks for `-app never` instead.
-- Screen and audio mirroring: Cast Streaming (`urn:x-cast:com.google.cast.webrtc`
-  OFFER/ANSWER, RTP over UDP).
+- Mirroring: VP8/VP9/AV1/HEVC video, AAC audio, remoting, receiver event
+  logs, adaptive bitrate (RTT and loss estimates), and forcing an encoder key
+  frame on PLI.
 - Volume, queues, subtitles tracks (`tracks` in `LOAD`), the tray app.

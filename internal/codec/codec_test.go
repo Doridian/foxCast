@@ -235,3 +235,34 @@ func TestFilterNALs(t *testing.T) {
 		t.Error("FilterNALs should not copy when nothing is dropped")
 	}
 }
+
+func TestH264AnnexBIsKeyFrame(t *testing.T) {
+	sps := []byte{0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1f}
+	pps := []byte{0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80}
+	idr := []byte{0, 0, 1, 0x65, 0x88, 0x84}
+	nonIDR := []byte{0, 0, 0, 1, 0x41, 0x9a, 0x00}
+	join := func(parts ...[]byte) []byte {
+		var b []byte
+		for _, p := range parts {
+			b = append(b, p...)
+		}
+		return b
+	}
+	tests := []struct {
+		name string
+		au   []byte
+		want bool
+	}{
+		{"SPS PPS IDR", join(sps, pps, idr), true},
+		{"IDR alone, 3-byte start code", idr, true},
+		{"non-IDR slice", nonIDR, false},
+		{"SPS PPS only", join(sps, pps), false},
+		{"empty", nil, false},
+		{"start code at end", []byte{0, 0, 0, 1}, false},
+	}
+	for _, tt := range tests {
+		if got := H264AnnexBIsKeyFrame(tt.au); got != tt.want {
+			t.Errorf("%s: H264AnnexBIsKeyFrame = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

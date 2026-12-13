@@ -42,6 +42,12 @@ type ReceiverConfig struct {
 	Debug         bool
 	// HTTPClient fetches loaded media; nil uses a client with a 10 s timeout.
 	HTTPClient *http.Client
+	// MirrorDropOnce lists video (frame ID, packet ID) pairs whose first
+	// transmission the receiver drops and NACKs, to test retransmission.
+	MirrorDropOnce [][2]int
+	// MirrorVideoDump, when set, receives each decrypted video frame in
+	// order (an H.264 Annex-B stream).
+	MirrorVideoDump io.Writer
 }
 
 // LoadRecord is a LOAD the test receiver handled.
@@ -72,6 +78,7 @@ type Receiver struct {
 	app      *Application
 	sessions int
 	media    *receiverMedia
+	mirror   *receiverMirror
 	loads    []LoadRecord
 	commands []string
 	pongs    int
@@ -180,6 +187,7 @@ func (r *Receiver) Close() error {
 		return nil
 	}
 	r.closed = true
+	r.mirror.close()
 	for rc := range r.conns {
 		_ = rc.conn.Close()
 	}
@@ -232,8 +240,7 @@ func (r *Receiver) QuitApp() {
 		r.mu.Unlock()
 		return
 	}
-	transport := r.app.TransportID
-	r.app, r.media = nil, nil
+	transport := r.stopAppLocked()
 	status := r.receiverStatusLocked(0)
 	r.mu.Unlock()
 	r.broadcast(transport, namespaceConnection, map[string]any{"type": typeClose})
@@ -313,16 +320,47 @@ func (r *Receiver) handle(rc *receiverConn, frame *castMessage, head header, pay
 			return nil
 		}
 		return r.handleReceiver(rc, head, payload, reply)
-	case namespaceMedia:
+	case namespaceMedia, namespaceWebRTC:
 		r.mu.Lock()
-		ours := r.app != nil && r.app.TransportID == endpoint
-		r.mu.Unlock()
-		if !ours {
-			return nil
+		appID := ""
+		if r.app != nil && r.app.TransportID == endpoint {
+			appID = r.app.AppID
 		}
-		return r.handleMedia(head, payload, reply)
+		r.mu.Unlock()
+		switch {
+		case frame.namespace == namespaceMedia && appID == DefaultMediaReceiverAppID:
+			return r.handleMedia(head, payload, reply)
+		case frame.namespace == namespaceWebRTC && head.Type == typeOffer && (appID == MirroringAppID || appID == AudioMirroringAppID):
+			host, _, _ := net.SplitHostPort(r.listener.Addr().String())
+			return r.handleOffer([]byte(frame.payloadUTF8), host, reply)
+		}
 	}
 	return nil
+}
+
+// receiverApp is the display name and namespace of an app the test receiver
+// runs.
+func receiverApp(appID string) (name, namespace string, ok bool) {
+	switch appID {
+	case DefaultMediaReceiverAppID:
+		return "Default Media Receiver", namespaceMedia, true
+	case MirroringAppID:
+		return "Chrome Mirroring", namespaceWebRTC, true
+	case AudioMirroringAppID:
+		return "Chrome Audio Mirroring", namespaceWebRTC, true
+	}
+	return "", "", false
+}
+
+// stopAppLocked ends the running app; it returns its transport ID.
+func (r *Receiver) stopAppLocked() string {
+	if r.app == nil {
+		return ""
+	}
+	transport := r.app.TransportID
+	r.app, r.media = nil, nil
+	r.mirror.close()
+	return transport
 }
 
 func (r *Receiver) handleReceiver(rc *receiverConn, head header, payload map[string]any, reply func(string, map[string]any) error) error {
@@ -336,27 +374,35 @@ func (r *Receiver) handleReceiver(rc *receiverConn, head header, payload map[str
 		appID, _ := payload["appId"].(string)
 		r.mu.Lock()
 		r.commands = append(r.commands, typeLaunch+" "+appID)
-		if appID != DefaultMediaReceiverAppID {
+		name, namespace, known := receiverApp(appID)
+		if !known {
 			r.mu.Unlock()
 			return reply(namespaceReceiver, map[string]any{"type": typeLaunchError, "reason": "NOT_FOUND"})
+		}
+		replaced := ""
+		if r.app != nil && r.app.AppID != appID {
+			replaced = r.stopAppLocked()
 		}
 		if r.app == nil {
 			r.sessions++
 			id := make([]byte, 16)
 			_, _ = rand.Read(id)
 			r.app = &Application{
-				AppID:       DefaultMediaReceiverAppID,
-				DisplayName: "Default Media Receiver",
+				AppID:       appID,
+				DisplayName: name,
 				SessionID:   hex.EncodeToString(id),
 				TransportID: fmt.Sprintf("web-%d", r.sessions),
 				StatusText:  "Ready To Cast",
 			}
 			r.app.Namespaces = append(r.app.Namespaces, struct {
 				Name string `json:"name"`
-			}{namespaceMedia})
+			}{namespace})
 		}
 		status := r.receiverStatusLocked(0)
 		r.mu.Unlock()
+		if replaced != "" {
+			r.broadcast(replaced, namespaceConnection, map[string]any{"type": typeClose})
+		}
 		return reply(namespaceReceiver, status)
 	case typeStop:
 		sessionID, _ := payload["sessionId"].(string)
@@ -366,8 +412,7 @@ func (r *Receiver) handleReceiver(rc *receiverConn, head header, payload map[str
 			r.mu.Unlock()
 			return reply(namespaceReceiver, map[string]any{"type": typeInvalidRequest, "reason": "INVALID_SESSION_ID"})
 		}
-		transport := r.app.TransportID
-		r.app, r.media = nil, nil
+		transport := r.stopAppLocked()
 		status := r.receiverStatusLocked(0)
 		r.mu.Unlock()
 		r.broadcast(transport, namespaceConnection, map[string]any{"type": typeClose})

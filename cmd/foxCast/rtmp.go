@@ -51,6 +51,10 @@ func cmdRTMP(ctx context.Context, args []string) error {
 	// left alone as the desktop's default.
 	mo.audioSource, mo.keepDefaultSink = audioSourceSink, true
 	log.Printf("publish to %s (any stream key) once the receiver shows the placeholder", "rtmp://"+ln.Addr().String()+"/live")
+	if mo.cast {
+		useCastPort(flags, &opts)
+		return runMirror(ctx, &opts, &mo, mirrorHooks{})
+	}
 	defer opts.openPTP()()
 	return runMirror(ctx, &opts, &mo, mirrorHooks{})
 }

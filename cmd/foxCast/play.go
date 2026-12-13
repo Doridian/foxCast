@@ -190,9 +190,8 @@ func cmdPlay(ctx context.Context, args []string) error {
 		},
 	}
 	if *castFlag {
-		portSet := false
-		flags.Visit(func(f *flag.Flag) { portSet = portSet || f.Name == "port" })
-		return castPlay(ctx, &opts, portSet, flags.Arg(0), m, po)
+		useCastPort(flags, &opts)
+		return castPlay(ctx, &opts, flags.Arg(0), m, po)
 	}
 	return playMedia(ctx, &opts, flags.Arg(0), m, po)
 }

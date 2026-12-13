@@ -23,13 +23,15 @@ internal/
                              RTMP ingest onto that compositor, ingest.go),
                              in-process test receiver, MediaRemote now-playing/pause over
                              the AirPlay data stream (remote_mrp.go), Companion protocol client
-                             (Apple TV app launching, companion.go) and test service
+                             (Apple TV app launching, companion.go) and test service,
+                             Opus capture for Cast mirroring (opus_capture.go)
   gst/                       thin CGo binding to GStreamer: parse-launch pipelines, bus,
                              properties, adding/removing bins while playing
   opack/                     Apple's OPACK serialization (Companion messages)
   cast/                      Google Cast sender: mDNS discovery, CastMessage framing over TLS,
                              receiver/media controllers (Default Media Receiver playback),
-                             in-process test receiver
+                             Cast Streaming mirroring (mirror.go; RTP/RTCP/crypto in rtp.go),
+                             in-process test receiver (receiver.go, receiver_mirror.go)
   mdns/                      DNS-SD browsing on LAN interfaces (AirPlay, Companion, Cast)
   applink/                   web URL → Apple TV app deep link (YouTube, …)
   ytsearch/                  now-playing title/channel/duration → YouTube video ID (search page), for `handoff`

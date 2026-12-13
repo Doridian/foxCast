@@ -39,6 +39,8 @@ type mirrorOptions struct {
 	x11WindowName   string
 	noCursor        bool
 	rememberSource  bool
+	// cast mirrors to a Google Cast device instead of an AirPlay receiver.
+	cast bool
 
 	xid uint64
 
@@ -70,6 +72,7 @@ func (m *mirrorOptions) registerStream(flags *flag.FlagSet) {
 	flags.BoolVar(&m.noEncrypt, "no-encrypt", false, "disable RTSP header encryption (debugging only)")
 	flags.BoolVar(&m.directKey, "direct-key", false, "use shk/shiv directly without SHA-512 derivation")
 	flags.BoolVar(&m.noAudio, "no-audio", false, "disable audio streaming")
+	flags.BoolVar(&m.cast, "cast", false, "mirror to a Google Cast device (Chromecast, Google TV, Nest speaker) instead of an AirPlay receiver; -port defaults to 8009")
 }
 
 // finish validates the parsed flags and applies process-wide settings.
@@ -106,6 +109,10 @@ func cmdMirror(ctx context.Context, args []string) error {
 	if err := opts.finish(mirrorUDPPorts); err != nil {
 		return err
 	}
+	if mo.cast {
+		useCastPort(flags, &opts)
+		return runMirror(ctx, &opts, &mo, mirrorHooks{})
+	}
 	defer opts.openPTP()()
 	return runMirror(ctx, &opts, &mo, mirrorHooks{})
 }
@@ -127,6 +134,9 @@ type mirrorHooks struct {
 // runMirror connects to a receiver and mirrors the screen to it until ctx is
 // cancelled or the stream ends.
 func runMirror(ctx context.Context, opts *connectOptions, mo *mirrorOptions, hooks mirrorHooks) error {
+	if mo.cast {
+		return runCastMirror(ctx, opts, mo, hooks)
+	}
 	conn, err := connect(ctx, opts, true)
 	if err != nil {
 		return err

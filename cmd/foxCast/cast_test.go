@@ -122,7 +122,7 @@ func TestCastPlayLocalFile(t *testing.T) {
 	started := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- castPlay(ctx, opts, true, file, m, playOptions{start: 3, onStarted: func() { close(started) }})
+		done <- castPlay(ctx, opts, file, m, playOptions{start: 3, onStarted: func() { close(started) }})
 	}()
 	select {
 	case <-started:

@@ -357,3 +357,31 @@ func ParseAVCConfig(rec []byte) (*AVCConfig, error) {
 func (c *AVCConfig) CodecString() string {
 	return fmt.Sprintf("avc1.%02X%02X%02X", c.Record[1], c.Record[2], c.Record[3])
 }
+
+// h264NALTypeIDR is the H.264 nal_unit_type of an IDR picture's slices.
+const h264NALTypeIDR = 5
+
+// H264AnnexBIsKeyFrame reports whether an Annex-B access unit holds an IDR
+// picture, which decodes without earlier frames.
+func H264AnnexBIsKeyFrame(au []byte) bool {
+	for i := 0; i+3 < len(au); i++ {
+		if au[i] != 0 || au[i+1] != 0 {
+			continue
+		}
+		start := -1
+		switch {
+		case au[i+2] == 1:
+			start = i + 3
+		case au[i+2] == 0 && au[i+3] == 1 && i+4 < len(au):
+			start = i + 4
+		}
+		if start < 0 || start >= len(au) {
+			continue
+		}
+		if au[start]&0x1f == h264NALTypeIDR {
+			return true
+		}
+		i = start - 1
+	}
+	return false
+}

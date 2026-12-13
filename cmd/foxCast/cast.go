@@ -21,7 +21,6 @@ import (
 
 	"git.foxden.network/FoxDen/foxCast/internal/cast"
 	"git.foxden.network/FoxDen/foxCast/internal/fileserver"
-	"git.foxden.network/FoxDen/foxCast/internal/sender"
 )
 
 // castProbeTimeout bounds looking up a remote URL's content type and
@@ -69,16 +68,12 @@ const (
 
 // castPlay plays m on the Cast device opts selects until playback ends or
 // ctx is cancelled; cancellation stops playback and is not an error.
-func castPlay(ctx context.Context, opts *connectOptions, portSet bool, location string, m *media, po playOptions) error {
-	device, err := castDevice(ctx, opts, portSet)
+func castPlay(ctx context.Context, opts *connectOptions, location string, m *media, po playOptions) error {
+	device, err := castDevice(ctx, opts)
 	if err != nil {
 		return err
 	}
-	castOpts := cast.Options{}
-	if sender.DebugMode() {
-		castOpts.Logf = log.Printf
-	}
-	client, err := cast.Dial(ctx, device.Addr(), castOpts)
+	client, err := cast.Dial(ctx, device.Addr(), castClientOptions())
 	if err != nil {
 		return err
 	}
@@ -124,15 +119,11 @@ func castPlay(ctx context.Context, opts *connectOptions, portSet bool, location 
 	return err
 }
 
-// castDevice is the -target device (on -port, or the Cast port unless that
-// was given), or one picked from those discovered.
-func castDevice(ctx context.Context, opts *connectOptions, portSet bool) (cast.Device, error) {
+// castDevice is the -target device on -port (see useCastPort), or one picked
+// from those discovered.
+func castDevice(ctx context.Context, opts *connectOptions) (cast.Device, error) {
 	if opts.target != "" {
-		port := cast.DefaultPort
-		if portSet {
-			port = opts.port
-		}
-		return cast.Device{Name: opts.target, IP: opts.target, Port: port}, nil
+		return cast.Device{Name: opts.target, IP: opts.target, Port: opts.port}, nil
 	}
 	fmt.Println("searching for Google Cast devices...")
 	devices, err := discoverCast(ctx)
