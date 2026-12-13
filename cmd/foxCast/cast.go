@@ -119,9 +119,12 @@ func castPlay(ctx context.Context, opts *connectOptions, location string, m *med
 	return err
 }
 
-// castDevice is the -target device on -port (see useCastPort), or one picked
-// from those discovered.
+// castDevice is the device the GUI chose, the -target device on -port (see
+// useCastPort), or one picked from those discovered.
 func castDevice(ctx context.Context, opts *connectOptions) (cast.Device, error) {
+	if opts.castDevice != nil {
+		return *opts.castDevice, nil
+	}
 	if opts.target != "" {
 		return cast.Device{Name: opts.target, IP: opts.target, Port: opts.port}, nil
 	}

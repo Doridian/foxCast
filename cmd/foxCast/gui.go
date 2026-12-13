@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"net/netip"
 	"time"
 
+	"git.foxden.network/FoxDen/foxCast/internal/cast"
 	"git.foxden.network/FoxDen/foxCast/internal/gui"
 	"git.foxden.network/FoxDen/foxCast/internal/sender"
 )
@@ -69,8 +71,34 @@ type guiBackend struct {
 	app      appMode
 }
 
-func (b *guiBackend) Discover(ctx context.Context) ([]sender.AirPlayDevice, error) {
-	return discover(ctx)
+// Discover browses for AirPlay receivers and Cast devices at once. A failure
+// of one is only logged when the other finds something.
+func (b *guiBackend) Discover(ctx context.Context) ([]gui.Receiver, error) {
+	var castDevices []cast.Device
+	var castErr error
+	castDone := make(chan struct{})
+	go func() {
+		defer close(castDone)
+		castDevices, castErr = discoverCast(ctx)
+	}()
+	devices, err := discover(ctx)
+	<-castDone
+	receivers := make([]gui.Receiver, 0, len(devices)+len(castDevices))
+	for _, d := range devices {
+		receivers = append(receivers, gui.Receiver{AirPlayDevice: d})
+	}
+	for _, d := range castDevices {
+		receivers = append(receivers, gui.CastReceiver(d))
+	}
+	switch {
+	case err != nil && castErr != nil:
+		return nil, errors.Join(err, castErr)
+	case err != nil:
+		log.Printf("AirPlay discovery: %v", err)
+	case castErr != nil:
+		log.Printf("Google Cast discovery: %v", castErr)
+	}
+	return receivers, nil
 }
 
 // Paired counts a saved password as paired too: password receivers such as
@@ -92,6 +120,14 @@ func (b *guiBackend) Forget(deviceID string) error {
 // connectOptions returns the options for a session with r.
 func (b *guiBackend) connectOptions(r *gui.Receiver, prompt gui.Prompter, cb gui.Callbacks) *connectOptions {
 	o := b.opts
+	if r.Cast != nil {
+		device := *r.Cast
+		o.castDevice = &device
+		if cb.Connected != nil {
+			cb.Connected(device.Name, device.Model, "")
+		}
+		return &o
+	}
 	if r.Manual {
 		o.target, o.port = r.IP, r.Port
 	} else {
@@ -110,7 +146,9 @@ func (b *guiBackend) connectOptions(r *gui.Receiver, prompt gui.Prompter, cb gui
 
 func (b *guiBackend) Mirror(ctx context.Context, r *gui.Receiver, prompt gui.Prompter, cb gui.Callbacks) error {
 	cb.Status("Connecting…")
-	return runMirror(ctx, b.connectOptions(r, prompt, cb), &b.mirror, mirrorHooks{
+	mo := b.mirror
+	mo.cast = r.Cast != nil
+	return runMirror(ctx, b.connectOptions(r, prompt, cb), &mo, mirrorHooks{
 		status:     cb.Status,
 		started:    cb.Started,
 		switchable: cb.SourceSwitchable,
@@ -121,11 +159,12 @@ func (b *guiBackend) StreamAudio(ctx context.Context, r *gui.Receiver, prompt gu
 	cb.Status("Connecting…")
 	mo := b.mirror
 	mo.audioOnly, mo.noAudio = true, false
+	mo.cast = r.Cast != nil
 	return runMirror(ctx, b.connectOptions(r, prompt, cb), &mo, mirrorHooks{started: cb.Started})
 }
 
 func (b *guiBackend) Play(ctx context.Context, r *gui.Receiver, location string, prompt gui.Prompter, cb gui.Callbacks) error {
-	if link, ok := appLink(location, b.app); ok {
+	if link, ok := appLink(location, b.app); ok && r.Cast == nil {
 		cb.Status("Opening in " + link.App + "…")
 		if err := openInApp(ctx, b.connectOptions(r, prompt, cb), link, cb.Status); err != nil {
 			return err
@@ -147,10 +186,14 @@ func (b *guiBackend) Play(ctx context.Context, r *gui.Receiver, location string,
 		}
 	}
 	cb.Status("Connecting…")
-	return playMedia(ctx, b.connectOptions(r, prompt, cb), location, m, playOptions{
+	po := playOptions{
 		httpPort:  b.httpPort,
 		onStarted: cb.Started,
-	})
+	}
+	if r.Cast != nil {
+		return castPlay(ctx, b.connectOptions(r, prompt, cb), location, m, po)
+	}
+	return playMedia(ctx, b.connectOptions(r, prompt, cb), location, m, po)
 }
 
 // Handoff continues what r is playing in the local browser.
@@ -166,7 +209,7 @@ func (b *guiBackend) Handoff(ctx context.Context, r *gui.Receiver, prompt gui.Pr
 // ClockStats reports the PTP listener's view of r. r.IP is the address the
 // session connected to; a manually added host name is looked up again.
 func (b *guiBackend) ClockStats(r *gui.Receiver) (gui.ClockStats, bool) {
-	if b.opts.ptp == nil {
+	if b.opts.ptp == nil || r.Cast != nil {
 		return gui.ClockStats{}, false
 	}
 	addrs := []netip.Addr{}

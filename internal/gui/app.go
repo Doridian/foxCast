@@ -312,6 +312,12 @@ func (a *app) isPaired(r *Receiver) bool {
 	return r.DeviceID != "" && a.paired[r.DeviceID]
 }
 
+// ready reports whether a session with r can start without asking for a PIN
+// or password, so the tray menu can offer it.
+func (a *app) ready(r *Receiver) bool {
+	return !r.NeedsPairing() || a.isPaired(r)
+}
+
 // update brings the tray and popup in line with the current state.
 func (a *app) update() {
 	if a.tray != nil {
@@ -637,9 +643,9 @@ func (a *app) updateTray() {
 	case len(active) > 1:
 		tooltip, icon = fmt.Sprintf("%d active sessions", len(active)), iconActive
 	case len(receivers) == 1:
-		tooltip = "1 AirPlay receiver"
+		tooltip = "1 receiver"
 	case len(receivers) > 1:
-		tooltip = fmt.Sprintf("%d AirPlay receivers", len(receivers))
+		tooltip = fmt.Sprintf("%d receivers", len(receivers))
 	}
 	if icon != a.trayIcon || tooltip != a.trayTooltip {
 		a.trayIcon, a.trayTooltip = icon, tooltip
@@ -661,9 +667,9 @@ func (a *app) updateTray() {
 			if s.switchSource != nil {
 				items = append(items, trayMenuItem{label: "Change What's Shared with " + r.Name + "…", icon: iconSwitch, disabled: !s.canSwitchSource(), action: onMain(func() { a.switchSource(r) })})
 			}
-		case s == nil && a.isPaired(&r) && r.CanMirror():
+		case s == nil && a.ready(&r) && r.CanMirror():
 			items = append(items, trayMenuItem{label: "Mirror to " + r.Name, icon: iconMirror, action: onMain(func() { a.mirror(r) })})
-		case s == nil && a.isPaired(&r) && r.CanStreamAudio() && !r.CanPlay():
+		case s == nil && a.ready(&r) && r.CanStreamAudio() && !r.CanPlay():
 			items = append(items, trayMenuItem{label: "Play Sound on " + r.Name, icon: iconSpeaker, action: onMain(func() { a.streamAudio(r) })})
 		}
 	}
@@ -692,7 +698,7 @@ func receiverIcon(r *Receiver) string {
 func (a *app) addReceiver() {
 	var ok bool
 	text := qt.QInputDialog_GetText4(a.dialogParent(), "Add Receiver",
-		"Host name or IP address of the AirPlay receiver (optionally with :port):",
+		"Host name or IP address of the AirPlay receiver (optionally with :port).\nFor a Google Cast device, add :8009:",
 		qt.QLineEdit__Normal, "", &ok)
 	if !ok {
 		return

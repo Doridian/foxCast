@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"git.foxden.network/FoxDen/foxCast/internal/cast"
 	"git.foxden.network/FoxDen/foxCast/internal/sender"
 )
 
@@ -54,43 +55,75 @@ const (
 // ErrCancelled when the user declines.
 type Prompter func(ctx context.Context, receiver string, kind CredentialKind) (string, error)
 
-// Receiver is a receiver the GUI can cast to.
+// Receiver is a receiver the GUI can cast to: an AirPlay receiver, or a
+// Google Cast device.
 type Receiver struct {
+	// AirPlayDevice holds the name, model and address of either kind. Cast
+	// devices leave DeviceID empty: they are never paired.
 	sender.AirPlayDevice
+	// Cast is set for Google Cast devices.
+	Cast *cast.Device
 	// Manual is set for receivers added by address rather than discovered;
 	// their advertisement fields are empty.
 	Manual bool
 }
 
+// CastReceiver lists a discovered Cast device.
+func CastReceiver(d cast.Device) Receiver {
+	return Receiver{AirPlayDevice: sender.AirPlayDevice{Name: d.Name, Model: d.Model, IP: d.IP, Port: d.Port}, Cast: &d}
+}
+
 // Key identifies the receiver across discovery rounds.
 func (r *Receiver) Key() string {
-	if r.DeviceID != "" && !r.Manual {
+	switch {
+	case r.Cast != nil && r.Cast.ID != "" && !r.Manual:
+		return "cast:" + r.Cast.ID
+	case r.DeviceID != "" && !r.Manual:
 		return r.DeviceID
 	}
 	return net.JoinHostPort(r.IP, strconv.Itoa(r.Port))
 }
 
+// castVideo reports whether a Cast device has a screen; devices that did not
+// say (added by address) are given the benefit of the doubt.
+func (r *Receiver) castVideo() bool {
+	return r.Manual || r.Cast.Capabilities == 0 || r.Cast.HasVideo()
+}
+
 // CanMirror reports whether the receiver accepts screen mirroring. Manually
 // added receivers are unknown, so they are given the benefit of the doubt.
 func (r *Receiver) CanMirror() bool {
+	if r.Cast != nil {
+		return r.castVideo()
+	}
 	return r.Manual || r.SupportsScreen()
 }
 
 // CanPlay reports whether the receiver accepts video URL playback.
 func (r *Receiver) CanPlay() bool {
+	if r.Cast != nil {
+		return r.castVideo()
+	}
 	return r.Manual || r.SupportsVideo()
 }
 
 // CanHandoff reports whether the receiver may be playing a video that can be
-// continued on this computer: Apple TVs (and receivers of unknown model).
+// continued on this computer: Apple TVs (and AirPlay receivers of unknown
+// model).
 func (r *Receiver) CanHandoff() bool {
-	return r.Manual || strings.HasPrefix(r.Model, "AppleTV")
+	return r.Cast == nil && (r.Manual || strings.HasPrefix(r.Model, "AppleTV"))
 }
 
 // CanStreamAudio reports whether the receiver can be used as a speaker for
 // the computer's sound.
 func (r *Receiver) CanStreamAudio() bool {
-	return r.Manual || r.SupportsAudio()
+	return r.Cast != nil || r.Manual || r.SupportsAudio()
+}
+
+// NeedsPairing reports whether the receiver may ask for a PIN or password:
+// AirPlay receivers do, Cast devices never.
+func (r *Receiver) NeedsPairing() bool {
+	return r.Cast == nil
 }
 
 // Usable reports whether foxCast can send anything to the receiver.
@@ -148,7 +181,8 @@ func milliseconds(d time.Duration) string {
 // and Play block until the session ends; cancelling ctx stops the session
 // and is not an error.
 type Backend interface {
-	Discover(ctx context.Context) ([]sender.AirPlayDevice, error)
+	// Discover finds AirPlay receivers and Cast devices.
+	Discover(ctx context.Context) ([]Receiver, error)
 	// Paired reports which of the device IDs have a saved pairing or password.
 	Paired(deviceIDs []string) map[string]bool
 	// Forget deletes everything saved for a device.
@@ -182,10 +216,9 @@ func newReceiverList() *receiverList {
 
 // update records a discovery round at now and reports whether the listing
 // changed.
-func (l *receiverList) update(devices []sender.AirPlayDevice, now time.Time) bool {
+func (l *receiverList) update(receivers []Receiver, now time.Time) bool {
 	changed := false
-	for _, d := range devices {
-		r := Receiver{AirPlayDevice: d}
+	for _, r := range receivers {
 		key := r.Key()
 		e, ok := l.entries[key]
 		if !ok || !sameListing(&e.receiver, &r) {
@@ -204,13 +237,17 @@ func (l *receiverList) update(devices []sender.AirPlayDevice, now time.Time) boo
 
 // sameListing reports whether a and b would be shown identically.
 func sameListing(a, b *Receiver) bool {
-	return a.Name == b.Name && a.Model == b.Model && a.IP == b.IP && a.Port == b.Port &&
+	return a.Name == b.Name && a.Model == b.Model && a.IP == b.IP && a.Port == b.Port && (a.Cast == nil) == (b.Cast == nil) &&
 		a.CanMirror() == b.CanMirror() && a.CanPlay() == b.CanPlay() && a.CanStreamAudio() == b.CanStreamAudio()
 }
 
-// addManual adds a receiver by address and returns it.
+// addManual adds a receiver by address and returns it. The Cast port makes
+// it a Cast device.
 func (l *receiverList) addManual(host string, port int) Receiver {
 	r := Receiver{AirPlayDevice: sender.AirPlayDevice{Name: host, IP: host, Port: port}, Manual: true}
+	if port == cast.DefaultPort {
+		r.Cast = &cast.Device{Name: host, IP: host, Port: port}
+	}
 	l.entries[r.Key()] = &listEntry{receiver: r}
 	return r
 }

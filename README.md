@@ -54,7 +54,9 @@ listed first, then paired ones, then the others. Click a receiver to mirror the 
 file (native file picker) or paste a URL, play the computer's sound on it (Play Sound — the only
 action for speakers), or to forget its pairing. While mirroring on Wayland, "Change…" picks
 another screen or window (or a new virtual screen, extending the desktop). Receivers that are not discovered can be added by address from the tray
-menu. PIN and password prompts appear as dialogs. The `mirror` flags, `play`'s `-app`,
+menu (add `:8009` for a Google Cast device). Chromecasts, Google TVs and Nest speakers are listed
+next to AirPlay receivers and offer the same actions except continuing a video in the browser;
+they never need pairing. PIN and password prompts appear as dialogs. The `mirror` flags, `play`'s `-app`,
 `-http-port` and Matroska flags, and the credential flags work here too and apply to every
 session.
 

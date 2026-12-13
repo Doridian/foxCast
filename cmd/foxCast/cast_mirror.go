@@ -235,9 +235,12 @@ func streamCastVideo(ctx context.Context, cancel context.CancelCauseFunc, opts *
 		preparation, err = sender.PrepareTestCapture(ctx, captureCfg)
 	default:
 		if mo.rememberSource {
-			store, storeErr := newCredentialStore(opts.credBackend, opts.credFile)
-			if storeErr != nil {
-				return fmt.Errorf("load credentials: %w", storeErr)
+			store := opts.store // shared by the GUI's sessions
+			if store == nil {
+				var storeErr error
+				if store, storeErr = newCredentialStore(opts.credBackend, opts.credFile); storeErr != nil {
+					return fmt.Errorf("load credentials: %w", storeErr)
+				}
 			}
 			key := castDeviceKey(device)
 			if creds := store.Lookup(key); creds != nil {

@@ -250,11 +250,11 @@ func (p *popup) update() {
 	case a.discoveryErr != nil && len(all) == 0:
 		p.status.SetText("Discovery failed: " + errorText(a.discoveryErr))
 	case a.discovering:
-		p.status.SetText("Searching for AirPlay receivers…")
+		p.status.SetText("Searching for receivers…")
 	case len(all) == 1:
-		p.status.SetText("1 AirPlay receiver")
+		p.status.SetText("1 receiver")
 	default:
-		p.status.SetText(fmt.Sprintf("%d AirPlay receivers", len(all)))
+		p.status.SetText(fmt.Sprintf("%d receivers", len(all)))
 	}
 	p.refresh.SetEnabled(!a.discovering)
 
@@ -291,10 +291,10 @@ func (p *popup) update() {
 	}
 	switch {
 	case len(all) == 0:
-		text := "<p><b>No AirPlay receivers found</b></p>" +
-			"<p>Make sure the Apple TV is switched on and on the same network as this computer, or add it by address from the menu.</p>"
+		text := "<p><b>No receivers found</b></p>" +
+			"<p>Make sure the Apple TV, AirPlay speaker or Chromecast is switched on and on the same network as this computer, or add it by address from the menu.</p>"
 		if a.discovering {
-			text = "<p><b>Searching for AirPlay receivers…</b></p>"
+			text = "<p><b>Searching for AirPlay and Google Cast receivers…</b></p>"
 		}
 		p.addPlaceholder(text)
 	case len(active)+len(known)+len(other) == 0:
@@ -599,6 +599,12 @@ func rowState(r *Receiver, s *session, paired bool) string {
 		return s.describe()
 	case !r.Usable():
 		return "Not supported"
+	case r.Cast != nil && !r.CanMirror():
+		return "Google Cast · Speaker"
+	case r.Cast != nil && r.Model != "":
+		return "Google Cast · " + r.Model
+	case r.Cast != nil:
+		return "Google Cast"
 	case !r.CanMirror() && !r.CanPlay() && paired:
 		return "Paired · Speaker"
 	case !r.CanMirror() && !r.CanPlay():
@@ -618,12 +624,18 @@ func rowState(r *Receiver, s *session, paired bool) string {
 
 func receiverToolTip(r *Receiver) string {
 	lines := []string{"<b>" + html.EscapeString(r.Name) + "</b>"}
+	if r.Cast != nil {
+		lines = append(lines, "Google Cast device")
+	}
 	if r.Model != "" {
 		lines = append(lines, "Model: "+html.EscapeString(r.Model))
 	}
 	lines = append(lines, "Address: "+html.EscapeString(net.JoinHostPort(r.IP, strconv.Itoa(r.Port))))
 	if r.DeviceID != "" {
 		lines = append(lines, "Device ID: "+html.EscapeString(r.DeviceID))
+	}
+	if r.Cast != nil && r.Cast.ID != "" {
+		lines = append(lines, "Device ID: "+html.EscapeString(r.Cast.ID))
 	}
 	return strings.Join(lines, "<br>")
 }

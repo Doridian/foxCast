@@ -267,6 +267,18 @@ mirroring. Video is always H.264 (`-video-codec hevc` is refused). Audio is
 (`sender.StartOpusCapture`). Playout delay is `-target-latency-ms`, else
 400 ms.
 
+## Tray app
+
+`foxCast gui` browses for `_googlecast._tcp` alongside AirPlay and lists Cast
+devices with the same rows and actions:
+
+- Mirror and Play for devices with a screen (capability bit 1, or unknown).
+- Play Sound for every device, the only action on speakers.
+
+Cast devices never pair, so their actions are in the tray menu from the
+start. Receivers added by address on port 8009 are Cast devices. There is no
+PTP line and no "continue in browser" for them.
+
 ## Not implemented
 
 - Device authentication (`deviceauth`).
@@ -276,4 +288,6 @@ mirroring. Video is always H.264 (`-video-codec hevc` is refused). Audio is
 - Mirroring: VP8/VP9/AV1/HEVC video, AAC audio, remoting, receiver event
   logs, adaptive bitrate (RTT and loss estimates), and forcing an encoder key
   frame on PLI.
-- Volume, queues, subtitles tracks (`tracks` in `LOAD`), the tray app.
+- Volume, queues, subtitles tracks (`tracks` in `LOAD`).
+- Handing off what a Cast device plays (`handoff`), and opening links in Cast
+  apps from the tray.

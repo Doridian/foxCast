@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"git.foxden.network/FoxDen/foxCast/internal/cast"
 	"git.foxden.network/FoxDen/foxCast/internal/sender"
 )
 
@@ -84,6 +85,8 @@ type connectOptions struct {
 	store *sender.CredentialStore
 	// device, when set, is the receiver to use instead of discovering one.
 	device *sender.AirPlayDevice
+	// castDevice, if set, is the Google Cast device to use (from the GUI).
+	castDevice *cast.Device
 	// prompter asks for PINs and passwords; nil prompts on the terminal.
 	prompter credentialPrompter
 	// onConnected, when set, runs once the receiver has described itself,

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"git.foxden.network/FoxDen/foxCast/internal/cast"
 	"git.foxden.network/FoxDen/foxCast/internal/sender"
 )
 
@@ -16,7 +17,7 @@ func TestReceiverListMergesAndExpires(t *testing.T) {
 	tv := sender.AirPlayDevice{Name: "Living Room", DeviceID: "AA:BB", IP: "10.0.0.5", Port: 7000, Features: sender.FeatureVideo | sender.FeatureScreen}
 	speaker := sender.AirPlayDevice{Name: "kitchen", DeviceID: "CC:DD", IP: "10.0.0.6", Port: 7000, Features: sender.FeatureAudio}
 
-	if !l.update([]sender.AirPlayDevice{tv, speaker}, t0) {
+	if !l.update([]Receiver{{AirPlayDevice: tv}, {AirPlayDevice: speaker}}, t0) {
 		t.Fatal("first round should change the listing")
 	}
 	got := l.receivers()
@@ -31,13 +32,13 @@ func TestReceiverListMergesAndExpires(t *testing.T) {
 	}
 
 	// A round that misses the speaker keeps it until it expires.
-	if l.update([]sender.AirPlayDevice{tv}, t0.Add(receiverExpiry/2)) {
+	if l.update([]Receiver{{AirPlayDevice: tv}}, t0.Add(receiverExpiry/2)) {
 		t.Fatal("unchanged round reported a change")
 	}
 	if len(l.receivers()) != 2 {
 		t.Fatal("receiver dropped before expiry")
 	}
-	if !l.update([]sender.AirPlayDevice{tv}, t0.Add(receiverExpiry+time.Second)) {
+	if !l.update([]Receiver{{AirPlayDevice: tv}}, t0.Add(receiverExpiry+time.Second)) {
 		t.Fatal("expiry did not report a change")
 	}
 	if got := l.receivers(); len(got) != 1 || got[0].DeviceID != "AA:BB" {
@@ -47,7 +48,7 @@ func TestReceiverListMergesAndExpires(t *testing.T) {
 	// A new address for the same device updates it in place.
 	moved := tv
 	moved.IP = "10.0.0.9"
-	if !l.update([]sender.AirPlayDevice{moved}, t0.Add(2*receiverExpiry)) {
+	if !l.update([]Receiver{{AirPlayDevice: moved}}, t0.Add(2*receiverExpiry)) {
 		t.Fatal("address change not reported")
 	}
 	if got := l.receivers(); len(got) != 1 || got[0].IP != "10.0.0.9" {
@@ -57,9 +58,10 @@ func TestReceiverListMergesAndExpires(t *testing.T) {
 
 func TestReceiverListDeviceIDs(t *testing.T) {
 	l := newReceiverList()
-	l.update([]sender.AirPlayDevice{
-		{Name: "b", DeviceID: "BB", IP: "10.0.0.2", Port: 7000},
-		{Name: "a", DeviceID: "AA", IP: "10.0.0.1", Port: 7000},
+	l.update([]Receiver{
+		{AirPlayDevice: sender.AirPlayDevice{Name: "b", DeviceID: "BB", IP: "10.0.0.2", Port: 7000}},
+		{AirPlayDevice: sender.AirPlayDevice{Name: "a", DeviceID: "AA", IP: "10.0.0.1", Port: 7000}},
+		CastReceiver(cast.Device{Name: "Cast", ID: "0123", IP: "10.0.0.4", Port: 8009}),
 	}, time.Unix(0, 0))
 	manual := l.addManual("10.0.0.3", 7000)
 	if got := strings.Join(l.deviceIDs(), ","); got != "AA,BB" {
@@ -94,7 +96,7 @@ func TestReceiverListManualNeverExpires(t *testing.T) {
 
 func TestReceiverListIdentifyKeepsAdvertisedName(t *testing.T) {
 	l := newReceiverList()
-	l.update([]sender.AirPlayDevice{{Name: "Den TV", DeviceID: "AA:BB", IP: "10.0.0.5", Port: 7000}}, time.Unix(0, 0))
+	l.update([]Receiver{{AirPlayDevice: sender.AirPlayDevice{Name: "Den TV", DeviceID: "AA:BB", IP: "10.0.0.5", Port: 7000}}}, time.Unix(0, 0))
 	if l.identify("AA:BB", "Other", "AppleTV11,1", "AA:BB") || l.receivers()[0].Name != "Den TV" {
 		t.Fatal("discovered receiver renamed")
 	}
@@ -244,5 +246,23 @@ func TestPopupPlacement(t *testing.T) {
 		if got := popupPlacement(tc.cx, tc.cy, screen, w, h); got != tc.want {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestCastReceivers(t *testing.T) {
+	tv := CastReceiver(cast.Device{Name: "Den TV", Model: "Chromecast", ID: "0123", IP: "10.0.0.7", Port: 8009, Capabilities: cast.CapabilityVideoOut | cast.CapabilityAudioOut})
+	speaker := CastReceiver(cast.Device{Name: "Kitchen speaker", ID: "4567", IP: "10.0.0.8", Port: 8009, Capabilities: cast.CapabilityAudioOut})
+	if tv.Key() != "cast:0123" || !tv.CanMirror() || !tv.CanPlay() || !tv.CanStreamAudio() || tv.CanHandoff() || tv.NeedsPairing() {
+		t.Fatalf("Cast TV: key %s mirror %v play %v audio %v handoff %v pairing %v", tv.Key(), tv.CanMirror(), tv.CanPlay(), tv.CanStreamAudio(), tv.CanHandoff(), tv.NeedsPairing())
+	}
+	if speaker.CanMirror() || speaker.CanPlay() || !speaker.CanStreamAudio() {
+		t.Fatalf("Cast speaker: mirror %v play %v audio %v", speaker.CanMirror(), speaker.CanPlay(), speaker.CanStreamAudio())
+	}
+	l := newReceiverList()
+	if manual := l.addManual("10.0.0.9", cast.DefaultPort); manual.Cast == nil || !manual.CanMirror() || manual.CanHandoff() {
+		t.Fatalf("manual receiver on the Cast port: %+v", manual)
+	}
+	if manual := l.addManual("10.0.0.9", 7000); manual.Cast != nil {
+		t.Fatal("manual receiver on the AirPlay port is a Cast device")
 	}
 }
