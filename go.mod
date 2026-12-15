@@ -8,7 +8,7 @@ require (
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/mappu/miqt v0.15.0
 	github.com/zalando/go-keyring v0.2.9
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	golang.org/x/sys v0.51.0
 	howett.net/plist v1.0.1
 )
